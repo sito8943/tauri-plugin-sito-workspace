@@ -38,6 +38,15 @@ pub(crate) async fn write_text_file(
 }
 
 #[command]
+pub(crate) async fn write_binary_file(
+  payload: WriteBinaryFileRequest,
+) -> Result<WorkspaceEntry> {
+  tauri::async_runtime::spawn_blocking(move || crate::workspace::write_binary_file(payload))
+    .await
+    .map_err(crate::Error::from_task)?
+}
+
+#[command]
 pub(crate) async fn list_workspace_files(
   payload: ListWorkspaceFilesRequest,
 ) -> Result<WorkspaceFileList> {

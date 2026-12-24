@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented in this file.
 
+## [Unreleased]
+
+### Added
+
+- `write_binary_file` / `writeBinaryFile(path, contents: Uint8Array)`: creates or atomically overwrites a binary file, creating missing parent folders, with no version check; refuses symbolic links, directories and read-only files. Bytes cross IPC as a number array. Not in the default permission set (`allow-write-binary-file`)
+
 ## [0.3.0]
 
 ### Added

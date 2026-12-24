@@ -92,6 +92,19 @@ export const writeTextFile = async (
     payload: { path, content, expectedVersion },
   });
 
+/**
+ * Creates or overwrites a binary file (images, …), creating missing parent
+ * directories. No version check. Refuses symbolic links, directories and
+ * read-only files. Bytes cross IPC as a JSON number array.
+ */
+export const writeBinaryFile = async (
+  path: string,
+  contents: Uint8Array,
+): Promise<WorkspaceEntry> =>
+  await invoke(`${COMMAND_PREFIX}|write_binary_file`, {
+    payload: { path, contents: Array.from(contents) },
+  });
+
 export type WorkspaceFileList = {
   /** The root exactly as requested; `files` are relative to it. */
   root: string;

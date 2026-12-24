@@ -33,6 +33,7 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
       commands::trash_entry,
       commands::unwatch_workspace,
       commands::watch_workspace,
+      commands::write_binary_file,
       commands::write_text_file,
     ])
     .build()

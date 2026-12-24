@@ -17,6 +17,7 @@ The workspace contract supports:
 - stat one filesystem entry;
 - read a UTF-8 text document with version and line-ending metadata.
 - atomically replace an existing UTF-8 text document when its content version still matches.
+- create or overwrite a binary file (parent folders created, atomic, no version check);
 - create a file or directory, rename/move an entry (never overwriting), move an entry to the trash;
 - watch a root recursively and receive batched `sito-workspace://changed` events.
 
@@ -26,6 +27,8 @@ Filesystem work runs on Tauri's blocking pool. Errors cross the IPC boundary as 
 Writing is excluded from the default permission set. Consumers must explicitly grant
 `sito-workspace:allow-write-text-file`. Writes reject version conflicts, symbolic links,
 read-only files and non-regular files.
+
+`sito-workspace:allow-write-binary-file` is also opt-in; bytes cross IPC as a number array.
 
 Creating, renaming and trashing are excluded from the default permission set; grant
 `sito-workspace:allow-create-file`, `allow-create-directory`, `allow-rename-entry` and

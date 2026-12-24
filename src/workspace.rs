@@ -5,7 +5,8 @@ use std::time::UNIX_EPOCH;
 
 use crate::models::{
   LineEnding, ListDirectoryRequest, ReadTextFileRequest, StatEntryRequest,
-  TextDocumentSnapshot, WorkspaceEntry, WorkspaceEntryKind, WriteTextFileRequest,
+  TextDocumentSnapshot, WorkspaceEntry, WorkspaceEntryKind, WriteBinaryFileRequest,
+  WriteTextFileRequest,
 };
 use crate::{Error, Result};
 
@@ -192,40 +193,90 @@ fn sync_parent_directory(_parent: &Path, _display_path: &str) -> Result<()> {
   Ok(())
 }
 
+fn parent_directory(path: &Path) -> &Path {
+  path
+    .parent()
+    .filter(|value| !value.as_os_str().is_empty())
+    .unwrap_or_else(|| Path::new("."))
+}
+
+/// Writes `bytes` to a synced temporary file next to the destination.
+fn stage_bytes(
+  parent: &Path,
+  display_path: &str,
+  bytes: &[u8],
+  permissions: Option<fs::Permissions>,
+) -> Result<tempfile::NamedTempFile> {
+  let mut temporary =
+    tempfile::NamedTempFile::new_in(parent).map_err(|error| Error::from_io(display_path, error))?;
+  if let Some(permissions) = permissions {
+    temporary
+      .as_file()
+      .set_permissions(permissions)
+      .map_err(|error| Error::from_io(display_path, error))?;
+  }
+  temporary
+    .write_all(bytes)
+    .map_err(|error| Error::from_io(display_path, error))?;
+  temporary
+    .as_file_mut()
+    .sync_all()
+    .map_err(|error| Error::from_io(display_path, error))?;
+  Ok(temporary)
+}
+
+/// Atomically moves the staged file over `path`.
+fn persist_staged(
+  temporary: tempfile::NamedTempFile,
+  path: &Path,
+  display_path: &str,
+) -> Result<()> {
+  temporary
+    .persist(path)
+    .map_err(|error| Error::from_io(display_path, error.error))?;
+  sync_parent_directory(parent_directory(path), display_path)
+}
+
 pub fn write_text_file(request: WriteTextFileRequest) -> Result<TextDocumentSnapshot> {
   let path = workspace_path(request.path)?;
   let display_path = path.to_string_lossy().into_owned();
   let metadata = ensure_version(&path, &display_path, &request.expected_version)?;
-  let parent = path
-    .parent()
-    .filter(|value| !value.as_os_str().is_empty())
-    .unwrap_or_else(|| Path::new("."));
+  let parent = parent_directory(&path);
 
-  let mut temporary =
-    tempfile::NamedTempFile::new_in(parent).map_err(|error| Error::from_io(&display_path, error))?;
-  temporary
-    .as_file()
-    .set_permissions(metadata.permissions())
-    .map_err(|error| Error::from_io(&display_path, error))?;
-  temporary
-    .write_all(request.content.as_bytes())
-    .map_err(|error| Error::from_io(&display_path, error))?;
-  temporary
-    .as_file_mut()
-    .sync_all()
-    .map_err(|error| Error::from_io(&display_path, error))?;
+  let temporary = stage_bytes(
+    parent,
+    &display_path,
+    request.content.as_bytes(),
+    Some(metadata.permissions()),
+  )?;
 
   let latest_metadata = ensure_version(&path, &display_path, &request.expected_version)?;
   temporary
     .as_file()
     .set_permissions(latest_metadata.permissions())
     .map_err(|error| Error::from_io(&display_path, error))?;
-  temporary
-    .persist(&path)
-    .map_err(|error| Error::from_io(&display_path, error.error))?;
-  sync_parent_directory(parent, &display_path)?;
+  persist_staged(temporary, &path, &display_path)?;
 
   read_text_file(ReadTextFileRequest { path: display_path })
+}
+
+/// Creates or atomically overwrites a binary file, creating missing parent
+/// directories. Refuses symbolic links, directories, read-only and non-regular
+/// files; there is no version check.
+pub fn write_binary_file(request: WriteBinaryFileRequest) -> Result<WorkspaceEntry> {
+  let path = workspace_path(request.path)?;
+  let display_path = path.to_string_lossy().into_owned();
+  let permissions = match fs::symlink_metadata(&path) {
+    Ok(_) => Some(writable_file_metadata(&path, &display_path)?.permissions()),
+    Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+    Err(error) => return Err(Error::from_io(&display_path, error)),
+  };
+  let parent = parent_directory(&path);
+  fs::create_dir_all(parent).map_err(|error| Error::from_io(&display_path, error))?;
+
+  let temporary = stage_bytes(parent, &display_path, &request.contents, permissions)?;
+  persist_staged(temporary, &path, &display_path)?;
+  entry_from_path(&path)
 }
 
 #[cfg(test)]
@@ -282,5 +333,65 @@ mod tests {
       fs::read_to_string(path).expect("reads the external edit"),
       "external",
     );
+  }
+
+  #[test]
+  fn writes_a_binary_file_creating_parents_and_overwriting() {
+    let directory = tempfile::tempdir().expect("creates a temporary directory");
+    let path = directory.path().join("pictures").join("enemy").join("rat.webp");
+    let bytes = vec![0u8, 159, 146, 150, 255];
+
+    let entry = write_binary_file(WriteBinaryFileRequest {
+      path: path.to_string_lossy().into_owned(),
+      contents: bytes.clone(),
+    })
+    .expect("creates the file and its parents");
+    assert_eq!(entry.name, "rat.webp");
+    assert_eq!(entry.size, 5);
+    assert_eq!(fs::read(&path).expect("reads the file"), bytes);
+
+    let entry = write_binary_file(WriteBinaryFileRequest {
+      path: path.to_string_lossy().into_owned(),
+      contents: vec![1, 2],
+    })
+    .expect("overwrites the file");
+    assert_eq!(entry.size, 2);
+    assert_eq!(fs::read(&path).expect("reads the file"), vec![1, 2]);
+  }
+
+  #[test]
+  fn refuses_to_write_binary_over_a_directory_or_an_empty_path() {
+    let directory = tempfile::tempdir().expect("creates a temporary directory");
+    let error = write_binary_file(WriteBinaryFileRequest {
+      path: directory.path().to_string_lossy().into_owned(),
+      contents: vec![1],
+    })
+    .expect_err("refuses a directory");
+    assert_eq!(error.code, ErrorCode::IsDirectory);
+
+    let error = write_binary_file(WriteBinaryFileRequest {
+      path: " ".to_string(),
+      contents: vec![1],
+    })
+    .expect_err("refuses an empty path");
+    assert_eq!(error.code, ErrorCode::InvalidPath);
+  }
+
+  #[cfg(unix)]
+  #[test]
+  fn refuses_to_write_binary_through_a_symlink() {
+    let directory = tempfile::tempdir().expect("creates a temporary directory");
+    let target = directory.path().join("target.bin");
+    let link = directory.path().join("link.bin");
+    fs::write(&target, "keep").expect("writes the target");
+    std::os::unix::fs::symlink(&target, &link).expect("creates the link");
+
+    let error = write_binary_file(WriteBinaryFileRequest {
+      path: link.to_string_lossy().into_owned(),
+      contents: vec![1],
+    })
+    .expect_err("refuses a symlink");
+    assert_eq!(error.code, ErrorCode::SymlinkNotWritable);
+    assert_eq!(fs::read_to_string(&target).expect("reads the target"), "keep");
   }
 }

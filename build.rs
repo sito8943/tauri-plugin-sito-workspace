@@ -10,6 +10,7 @@ const COMMANDS: &[&str] = &[
   "trash_entry",
   "unwatch_workspace",
   "watch_workspace",
+  "write_binary_file",
   "write_text_file",
 ];
 

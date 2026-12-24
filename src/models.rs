@@ -46,6 +46,13 @@ pub struct WriteTextFileRequest {
   pub expected_version: String,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WriteBinaryFileRequest {
+  pub path: String,
+  pub contents: Vec<u8>,
+}
+
 #[derive(Debug, Clone, Copy, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LineEnding {
