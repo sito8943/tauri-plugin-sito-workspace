@@ -310,6 +310,32 @@ Denies the watch_workspace command without any pre-configured scope.
 <tr>
 <td>
 
+`sito-workspace:allow-write-binary-file`
+
+</td>
+<td>
+
+Enables the write_binary_file command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`sito-workspace:deny-write-binary-file`
+
+</td>
+<td>
+
+Denies the write_binary_file command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
 `sito-workspace:allow-write-text-file`
 
 </td>
